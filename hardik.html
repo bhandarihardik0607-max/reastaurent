@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Restaurant Host</title>
+    <!-- External Libraries -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        window.firebase = { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, getFirestore, doc, getDoc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, serverTimestamp };
+    </script>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary-color: #EA580C;
+            --font-sans: 'Inter', sans-serif;
+        }
+        body { font-family: var(--font-sans); background-color: #111827; }
+        .bg-primary { background-color: var(--primary-color) !important; }
+        .hover\:bg-primary-dark:hover { filter: brightness(0.9); }
+        .text-primary { color: var(--primary-color); }
+        .ring-primary { ring-color: var(--primary-color); }
+        .transition-all-fast { transition: all 0.2s ease-in-out; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #1F2937; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #4B5563; border-radius: 3px; }
+        .chat-bubble-leo { background-color: #374151; color: #F3F4F6; border-radius: 20px 20px 20px 5px; }
+        .chat-bubble-user { background-color: var(--primary-color); color: white; border-radius: 20px 20px 5px 20px; }
+        #ai-character.speaking img { animation: speak-pulse 0.4s infinite alternate; filter: drop-shadow(0 0 12px var(--primary-color)); }
+        @keyframes speak-pulse { from { transform: scale(1); } to { transform: scale(1.05); } }
+        .mic-button.listening { animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary-color) 70%, transparent); } 70% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--primary-color) 0%, transparent); } 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary-color) 0%, transparent); } }
+        .dot-flashing { position: relative; width: 10px; height: 10px; border-radius: 5px; background-color: #9CA3AF; animation: dotFlashing 1s infinite linear alternate .5s; }
+        .dot-flashing::before, .dot-flashing::after { content: ''; display: inline-block; position: absolute; top: 0; }
+        .dot-flashing::before { left: -15px; width: 10px; height: 10px; border-radius: 5px; background-color: #9CA3AF; animation: dotFlashing 1s infinite alternate 0s; }
+        .dot-flashing::after { left: 15px; width: 10px; height: 10px; border-radius: 5px; background-color: #9CA3AF; animation: dotFlashing 1s infinite alternate 1s; }
+        @keyframes dotFlashing { 0% { background-color: #9CA3AF; } 50%, 100% { background-color: #4B5563; } }
+        .modal-backdrop { transition: opacity 0.3s ease-in-out; }
+        .modal-content { transition: transform 0.3s ease-in-out, opacity 0.3s ease-in-out; }
+        .client-sidebar-btn { background-color: #374151; color: white; padding: 0.5rem; border-radius: 0.5rem; transition: background-color 0.2s; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; font-size: 0.75rem; position: relative; }
+        .client-sidebar-btn:hover { background-color: var(--primary-color); }
+        .client-sidebar-btn .badge { position: absolute; top: -5px; right: -5px; background-color: #EF4444; color: white; border-radius: 9999px; font-size: 0.6rem; font-weight: bold; padding: 0.1rem 0.3rem; }
+        .order-status-timeline { list-style: none; padding-left: 1.5rem; }
+        .order-status-timeline li { position: relative; padding-bottom: 1.5rem; padding-left: 1.5rem; border-left: 2px solid #4B5563; }
+        .order-status-timeline li::before { content: ''; position: absolute; left: -0.6rem; top: 0; width: 1rem; height: 1rem; background: #4B5563; border-radius: 50%; }
+        .order-status-timeline li.completed { border-left-color: var(--primary-color); }
+        .order-status-timeline li.completed::before { background: var(--primary-color); }
+        .achievement-badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 9999px; background-color: #374151; border: 1px solid #4B5563; font-size: 0.75rem; margin: 0.2rem; }
+        .achievement-badge.unlocked { background-color: #F59E0B; color: #111827; border-color: #F59E0B; }
+        #sos-button { position: fixed; bottom: 20px; right: 20px; z-index: 1000; animation: sos-pulse 2s infinite; }
+        @keyframes sos-pulse { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { transform: scale(1.1); box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); } 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+        /* New features CSS */
+        #chef-cam-container { width: 100%; height: 100%; position: relative; }
+        #chef-cam-canvas { width: 100%; height: 100%; background-color: #1a1a1a; }
+        .d3-overlay { position: absolute; top: 0; left: 0; pointer-events: none; }
+        .loading-overlay { background-color: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; z-index: 10; }
+    </style>
+</head>
+<body class="antialiased text-gray-300 overflow-hidden">
+    <!-- Main Application Container -->
+    <div id="app-container" class="w-full h-screen flex flex-col items-center justify-center p-0 md:p-4 bg-gray-900">
+        <!-- Main App Layout -->
+        <div id="main-app" class="w-full h-full md:max-w-7xl mx-auto md:rounded-2xl shadow-2xl flex overflow-hidden relative bg-gray-900 bg-opacity-80 backdrop-blur-sm">
+            <!-- Client Sidebar -->
+            <div class="w-20 md:w-24 bg-gray-900 p-2 flex flex-col items-center gap-4 pt-4">
+                <button class="client-sidebar-btn" data-action="open-menu" title="Full Menu"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg><span>Menu</span></button>
+                <button class="client-sidebar-btn" data-action="open-promos" title="Special Offers"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span>Offers</span><span id="promos-badge" class="badge hidden"></span></button>
+                <button class="client-sidebar-btn" data-action="open-loyalty" title="Loyalty & Achievements"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg><span>Loyalty</span></button>
+                <button class="client-sidebar-btn" data-action="open-review" title="Leave Feedback"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.539 1.118l-3.975-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.196-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.783-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg><span>Review</span></button>
+                <button class="client-sidebar-btn" data-action="open-ambiance" title="Ambiance Control"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 16v-2m8-8h2M4 12H2m15.364 6.364l1.414 1.414M4.222 5.636l1.414 1.414m12.728 0l-1.414 1.414M5.636 18.364l-1.414 1.414M12 16a4 4 0 110-8 4 4 0 010 8z" /></svg><span>Ambiance</span></button>
+                <button class="client-sidebar-btn mt-auto" data-action="reset-session" title="Start New Session"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h5M20 20v-5h-5M4 4l16 16"/></svg><span>Reset</span></button>
+            </div>
+            <!-- Main Chat Area -->
+            <div class="flex-1 flex flex-col bg-gray-800/50">
+                <header class="p-4 border-b border-gray-700 flex justify-between items-center">
+                    <h2 id="character-name-display" class="font-bold text-2xl text-white"></h2>
+                    <div class="flex gap-2">
+                        <span id="user-id-display" class="text-xs self-center bg-gray-700 px-2 py-1 rounded-full text-gray-400 font-mono">ID: N/A</span>
+                        <button data-action="toggle-order-sidebar" class="relative p-2 rounded-full bg-gray-700 hover:bg-gray-600">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" /></svg>
+                            <span id="order-count-badge" class="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center hidden">0</span>
+                        </button>
+                    </div>
+                </header>
+                <div id="chat-container" class="flex-1 p-4 overflow-y-auto space-y-4 custom-scrollbar"></div>
+                <div class="px-4 pb-2 flex justify-between items-end">
+                    <div id="typing-indicator" class="hidden items-center"><img id="typing-avatar" src="" class="w-10 h-10 rounded-full mr-3 object-cover" alt="Host Avatar"><div class="dot-flashing"></div></div>
+                    <div id="ai-character-container" class="w-40 h-40 md:w-60 md:h-60 pointer-events-none relative"><div id="ai-character"><img id="character-image" class="w-full h-full object-contain" alt="Host"></div></div>
+                </div>
+                <div class="p-4 border-t border-gray-700">
+                    <form id="input-form" class="flex gap-2">
+                        <input type="text" id="text-input" class="flex-1 bg-gray-700 text-white rounded-full px-4 py-2 focus:outline-none focus:ring-2 ring-primary" placeholder="Ask something or type a command..." disabled>
+                        <button type="button" data-action="toggle-mic" class="mic-button bg-gray-600 hover:bg-gray-500 text-white font-bold p-2.5 rounded-full"><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M7 4a3 3 0 016 0v4a3 3 0 11-6 0V4zm5 10.586V16a1 1 0 11-2 0v-1.414A5 5 0 014 10V8a1 1 0 012 0v2a3 3 0 006 0V8a1 1 0 012 0v2a5 5 0 01-5 4.586z" clip-rule="evenodd" /></svg></button>
+                        <button type="submit" class="bg-primary hover:bg-primary-dark text-white font-bold py-2 px-4 rounded-full">Send</button>
+                    </form>
+                </div>
+            </div>
+            <!-- Order Sidebar -->
+            <div id="order-sidebar" class="absolute md:relative top-0 right-0 h-full w-80 md:w-1/3 min-w-[320px] bg-gray-800 bg-opacity-95 md:bg-opacity-70 backdrop-blur-md flex flex-col border-l border-gray-700 z-30 transform translate-x-full transition-transform">
+                <header class="p-4 border-b border-gray-700 flex justify-between items-center"><h2 class="font-bold text-2xl text-white">Your Experience</h2><button data-action="close-order-sidebar" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                <div id="order-items" class="flex-1 p-4 overflow-y-auto custom-scrollbar"><p id="empty-order-message" class="text-gray-400">Your selections will appear here.</p></div>
+                <div id="order-status-container" class="p-4 border-t border-gray-700 hidden">
+                    <h3 class="font-semibold text-lg mb-2 text-white">Order Status</h3>
+                    <ol id="order-status-timeline" class="order-status-timeline"></ol>
+                </div>
+                <div class="p-4 border-t border-gray-700 space-y-3">
+                    <div id="discount-section"><label for="discount-code" class="text-sm text-gray-400">Have a discount code?</label><div class="flex gap-2 mt-1"><input type="text" id="discount-code-input" class="flex-1 bg-gray-700 rounded px-2 py-1 text-sm" placeholder="Enter code"><button data-action="apply-discount" class="bg-gray-600 hover:bg-gray-500 text-white px-3 rounded text-sm">Apply</button></div><p id="discount-message" class="text-sm mt-1 h-4"></p></div>
+                    <div class="flex justify-between font-semibold text-white"><span>Subtotal:</span><span id="order-subtotal">₹0.00</span></div>
+                    <div id="discount-display" class="hidden justify-between text-sm text-green-400"><span>Discount:</span><span id="discount-amount">-₹0.00</span></div>
+                    <div class="flex justify-between font-bold text-lg text-white border-t border-gray-600 pt-2"><span>Total:</span><span id="order-total">₹0.00</span></div>
+                    <button data-action="checkout" id="checkout-button" class="w-full bg-green-600 hover:bg-green-500 text-white font-bold py-3 rounded-lg mt-2 disabled:bg-gray-500 disabled:cursor-not-allowed" disabled>Confirm & Enjoy</button>
+                    <button data-action="split-bill" id="split-bill-button" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-lg text-sm disabled:bg-gray-500 disabled:cursor-not-allowed" disabled>Split The Bill</button>
+                </div>
+            </div>
+        </div>
+        <!-- Floating Action Button for Waiter -->
+        <button id="sos-button" data-action="call-waiter" class="bg-red-600 text-white rounded-full p-4 shadow-lg">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" viewBox="0 0 20 20" fill="currentColor"><path d="M2 3a1 1 0 011-1h2.153a1 1 0 01.986.836l.74 4.435a1 1 0 01-.54 1.06l-1.518.76a11.034 11.034 0 006.364 6.364l.76-1.518a1 1 0 011.06-.54l4.435.74a1 1 0 01.836.986V17a1 1 0 01-1 1h-2C7.82 18 2 12.18 2 5V3z" /></svg>
+        </button>
+    </div>
+    <!-- Modals Container -->
+    <div id="modal-container"></div>
+    <!-- All JavaScript Logic -->
+    <script type="module">
+        import { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, getFirestore, doc, getDoc, addDoc, setDoc, updateDoc, onSnapshot, collection, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+
+        // --- GLOBAL VARIABLES (REQUIRED BY CANVAS) ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // --- API CONFIGURATION ---
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=`;
+        const IMAGEN_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=`;
+
+        // --- 1. STATE MANAGEMENT ---
+        const appState = {
+            ui: {
+                currentModal: null,
+                isSidebarOpen: false,
+                isMicListening: false,
+                typingIndicator: false,
+            },
+            user: {
+                id: null,
+                profile: null,
+                achievements: [],
+                loyaltyPoints: 0,
+            },
+            restaurant: {
+                brandSettings: {},
+                menu: {},
+                promotions: [],
+                tables: [],
+            },
+            session: {
+                conversationHistory: [],
+                currentOrder: {},
+                appliedDiscount: null,
+                orderStatus: 'browsing',
+                orderDocId: null,
+                splitBillDetails: null,
+            },
+            db: null,
+            auth: null,
+        };
+
+        // --- 2. DOM ELEMENTS CACHE ---
+        const allElements = {};
+
+        // --- 3. INITIALIZATION ---
+        document.addEventListener('DOMContentLoaded', initialize);
+
+        async function initialize() {
+            cacheDOMElements();
+            addEventListeners();
+            initSpeechRecognition();
+            await initializeFirebase();
+            await loadInitialData();
+            await handleUserSession();
+            updatePromosBadge();
+            // Start the experience directly now that everything is loaded
+            startExperience();
+        }
+
+        async function initializeFirebase() {
+            try {
+                const app = initializeApp(firebaseConfig);
+                appState.db = getFirestore(app);
+                appState.auth = getAuth(app);
+                await onAuthStateChanged(appState.auth, async (user) => {
+                    if (user) {
+                        appState.user.id = user.uid;
+                        await loadUserProfile();
+                    } else {
+                        if (initialAuthToken) {
+                            try {
+                                await signInWithCustomToken(appState.auth, initialAuthToken);
+                            } catch (error) {
+                                console.error("Error signing in with custom token:", error);
+                                await signInAnonymously(appState.auth);
+                            }
+                        } else {
+                            await signInAnonymously(appState.auth);
+                        }
+                    }
+                    allElements['user-id-display'].textContent = `ID: ${appState.user.id}`;
+                    setupFirestoreListeners();
+                });
+            } catch (e) {
+                console.error("Firebase Initialization Error:", e);
+                showModal('error-modal', `<div class="modal-content bg-gray-800 p-8 rounded-xl shadow-lg transform scale-95 opacity-0 transition-all-fast"><h3 class="text-xl font-bold text-white mb-4">Connection Error</h3><p class="text-gray-400">Failed to connect to the database. Please try again later.</p></div>`);
+            }
+        }
+
+        async function loadUserProfile() {
+            const userDocRef = doc(appState.db, `artifacts/${appId}/users/${appState.user.id}/profile/data`);
+            const docSnap = await getDoc(userDocRef);
+            if (docSnap.exists()) {
+                appState.user.profile = docSnap.data();
+                appState.user.loyaltyPoints = appState.user.profile.loyaltyPoints || 0;
+                appState.user.achievements = appState.user.profile.achievements || [];
+            } else {
+                appState.user.profile = { name: 'Valued Guest', loyaltyPoints: 0, achievements: [] };
+                await setDoc(userDocRef, appState.user.profile);
+            }
+        }
+        
+        async function loadInitialData() {
+            const docRef = doc(appState.db, `artifacts/${appId}/public/data/restaurant_data/settings`);
+            const docSnap = await getDoc(docRef);
+            if (docSnap.exists()) {
+                const data = docSnap.data();
+                appState.restaurant.brandSettings = data.brandSettings || {};
+                appState.restaurant.menu = data.menu || {};
+                appState.restaurant.promotions = data.promotions || [];
+                // Apply UI settings from the loaded data
+                applyBrandSettings(appState.restaurant.brandSettings);
+                updatePromosBadge();
+            } else {
+                // If no data, use mock data and upload to Firestore
+                appState.restaurant.brandSettings = { restaurant_name: "The Gilded Spoon", restaurant_tagline: "An unforgettable culinary journey.", character_name: "Leo", character_image_url: "https://placehold.co/400x400/111827/FFFFFF?text=Leo", font_family_serif: 'Cormorant Garamond', font_family_script: 'Tangerine', primary_color_hex: '#EA580C' };
+                appState.restaurant.menu = {
+                    'spicy_ramen': { item_key: 'spicy_ramen', name: "Volcano Ramen", price: 15.99, category: "Main Course", story: "A fiery challenge for the brave, with a rich tonkotsu broth.", is_bestseller: true, dietary_tags: ['spicy'] },
+                    'classic_burger': { item_key: 'classic_burger', name: "The Gilded Burger", price: 18.50, category: "Main Course", story: "Wagyu beef patty, truffle aioli, and a brioche bun.", is_bestseller: true, dietary_tags: [] },
+                    'caesar_salad': { item_key: 'caesar_salad', name: "Emperor's Salad", price: 12.00, category: "Appetizers", story: "Crisp romaine with a house-made caesar dressing and parmesan crisps.", is_bestseller: false, dietary_tags: ['vegetarian'] },
+                    'tiramisu': { item_key: 'tiramisu', name: "Cloud Tiramisu", price: 9.50, category: "Desserts", story: "Ladyfingers soaked in espresso, layered with mascarpone cream.", is_bestseller: false, dietary_tags: ['vegetarian'] }
+                };
+                appState.restaurant.promotions = [{ title: "Weekend Special", description: "Get 10% off on all main courses this weekend!", promo_code: "WEEKEND10", discount_percentage: 10 }];
+                await setDoc(docRef, { brandSettings: appState.restaurant.brandSettings, menu: appState.restaurant.menu, promotions: appState.restaurant.promotions });
+                applyBrandSettings(appState.restaurant.brandSettings);
+            }
+        }
+        
+        async function handleUserSession() {
+            // No need for localStorage anymore, Firebase handles user sessions
+            const auth = getAuth();
+            if (auth.currentUser) {
+                appState.user.id = auth.currentUser.uid;
+            } else {
+                appState.user.id = crypto.randomUUID();
+            }
+        }
+        
+        function setupFirestoreListeners() {
+            // Listen for changes to the user's order
+            if (appState.user.id) {
+                const q = query(collection(appState.db, `artifacts/${appId}/public/data/orders`), where("userId", "==", appState.user.id));
+                onSnapshot(q, (snapshot) => {
+                    snapshot.docChanges().forEach((change) => {
+                        const orderData = change.doc.data();
+                        if (orderData.status !== 'paid') {
+                           appState.session.orderDocId = change.doc.id;
+                           appState.session.currentOrder = orderData.items;
+                           appState.session.orderStatus = orderData.status;
+                           updateOrderSidebar();
+                           updateOrderStatusTimeline();
+                        }
+                    });
+                });
+            }
+        }
+
+        function cacheDOMElements() {
+            const ids = ['app-container', 'main-app', 'character-name-display', 'user-id-display', 'order-count-badge', 'chat-container', 'typing-indicator', 'typing-avatar', 'ai-character-container', 'ai-character', 'character-image', 'input-form', 'text-input', 'mic-button', 'order-sidebar', 'order-items', 'empty-order-message', 'order-total', 'order-subtotal', 'checkout-button', 'split-bill-button', 'discount-section', 'discount-code-input', 'apply-discount-btn', 'discount-message', 'discount-display', 'discount-amount', 'modal-container', 'sos-button', 'promos-badge', 'order-status-container', 'order-status-timeline', 'loading-indicator'];
+            ids.forEach(id => { const el = document.getElementById(id); if(el) allElements[id] = el; });
+        }
+
+        function applyBrandSettings(s) {
+            if (!s) return;
+            allElements['character-name-display'].textContent = `Your Host, ${s.character_name}`;
+            allElements['character-image'].src = s.character_image_url;
+            allElements['typing-avatar'].src = s.character_image_url;
+            document.title = `Welcome to ${s.restaurant_name}`;
+            document.documentElement.style.setProperty('--primary-color', s.primary_color_hex);
+        }
+
+        function startExperience() {
+            allElements['main-app'].classList.remove('hidden');
+            allElements['main-app'].classList.add('flex');
+            allElements['text-input'].disabled = false;
+            allElements['text-input'].focus();
+            allElements['sos-button'].classList.remove('hidden');
+            if (appState.session.conversationHistory.length === 0) {
+                callGemini("A new user has arrived. Greet them warmly and ask how you can help.", true);
+            }
+        }
+
+        function showModal(modalId, contentHTML) {
+            hideModal();
+            const modal = document.createElement('div');
+            modal.id = modalId;
+            modal.className = 'modal-backdrop fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center p-4 z-50 opacity-0';
+            modal.innerHTML = contentHTML;
+            allElements['modal-container'].appendChild(modal);
+            appState.ui.currentModal = modalId;
+            setTimeout(() => { modal.classList.add('opacity-100'); modal.querySelector('.modal-content')?.classList.remove('scale-95', 'opacity-0'); }, 10);
+        }
+
+        function hideModal() {
+            const modal = document.getElementById(appState.ui.currentModal);
+            if (!modal) return;
+            modal.querySelector('.modal-content')?.classList.add('scale-95', 'opacity-0');
+            modal.classList.remove('opacity-100');
+            setTimeout(() => { modal.remove(); appState.ui.currentModal = null; }, 300);
+        }
+
+        function showConfirmationModal(message, onConfirm) {
+            showModal('confirmation-modal', `
+                <div class="modal-content bg-gray-800 p-8 rounded-xl shadow-lg transform scale-95 opacity-0 transition-all-fast">
+                    <h3 class="text-xl font-bold text-white mb-4">Confirm Action</h3>
+                    <p class="text-gray-400 mb-6">${message}</p>
+                    <div class="flex justify-end gap-4">
+                        <button data-action="cancel" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg">Cancel</button>
+                        <button data-action="confirm" class="bg-primary hover:bg-primary-dark text-white font-bold py-2 px-4 rounded-lg">Confirm</button>
+                    </div>
+                </div>
+            `);
+            document.querySelector('[data-action="cancel"]').addEventListener('click', hideModal);
+            document.querySelector('[data-action="confirm"]').addEventListener('click', () => { hideModal(); onConfirm(); });
+        }
+
+        // --- CORE MODULES & LOGIC ---
+
+        function initSpeechRecognition() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                console.warn("Speech Recognition not supported in this browser.");
+                allElements['mic-button'].style.display = 'none';
+                return;
+            }
+            const recognition = new SpeechRecognition();
+            recognition.continuous = false;
+            recognition.interimResults = false;
+            recognition.lang = 'en-US';
+            recognition.onstart = () => allElements['mic-button'].classList.add('listening');
+            recognition.onend = () => allElements['mic-button'].classList.remove('listening');
+            recognition.onerror = (event) => console.error('Speech recognition error:', event.error);
+            recognition.onresult = (event) => {
+                const transcript = event.results[0][0].transcript;
+                allElements['text-input'].value = transcript;
+                handleUserInput(new Event('submit'));
+            };
+            window.recognition = recognition;
+        }
+
+        function speak(text) {
+             const synth = window.speechSynthesis;
+             if (!synth) return;
+             const utterance = new SpeechSynthesisUtterance(text);
+             utterance.lang = 'en-US';
+             utterance.onstart = () => allElements['ai-character'].classList.add('speaking');
+             utterance.onend = () => allElements['ai-character'].classList.remove('speaking');
+             synth.cancel();
+             synth.speak(utterance);
+        }
+
+        async function getSystemPrompt() {
+            const menuString = JSON.stringify(Object.values(appState.restaurant.menu).map(i => ({ name: i.name, price: i.price, category: i.category, description: i.story, dietary: i.dietary_tags })), null, 2);
+            return `You are ${appState.restaurant.brandSettings.character_name}, the AI host for ${appState.restaurant.brandSettings.restaurant_name}. Your personality is warm, witty, and incredibly helpful. The user's name is ${appState.user.profile?.name || 'Guest'}. They have ${appState.user.loyaltyPoints} loyalty points. Your primary goal is to provide an unforgettable dining experience by helping them explore the menu, build their order, and use the app's features. ALWAYS be conversational and concise. Your knowledge is strictly limited to the menu provided and the functions you can call. You must use the defined functions to perform actions. Menu: ${menuString}`;
+        }
+        
+        async function callGemini(promptText, isSystemMessage = false) {
+            setTyping(true);
+            allElements['text-input'].disabled = true;
+            if (promptText && !isSystemMessage) {
+                appState.session.conversationHistory.push({ role: 'user', parts: [{ text: promptText }] });
+            }
+            const systemInstruction = await getSystemPrompt();
+            const payload = {
+                contents: [ ...appState.session.conversationHistory, ...(promptText && !isSystemMessage ? [] : [{ role: 'user', parts: [{ text: promptText }] }]) ],
+                systemInstruction: { parts: [{ text: systemInstruction }] },
+                tools: [{ "functionDeclarations": [
+                    { "name": "addToOrder", "description": "Adds a food or drink item to the user's current order.", "parameters": { "type": "OBJECT", "properties": { "item_key": { "type": "STRING", "description": "The unique key of the item from the menu." }, "quantity": { "type": "NUMBER", "description": "The quantity to add." } }, "required": ["item_key", "quantity"] } },
+                    { "name": "getMenuItems", "description": "Retrieves menu items based on category or dietary tags.", "parameters": { "type": "OBJECT", "properties": { "category": { "type": "STRING", "description": "The food category, e.g., 'Main Course', 'Appetizers', 'Desserts'." }, "dietary": { "type": "STRING", "description": "Dietary tag, e.g., 'spicy', 'vegetarian'." } } } },
+                    { "name": "viewOrder", "description": "Shows the user their current order and total." },
+                    { "name": "callWaiter", "description": "Notifies a waiter to come to the table. Use this for emergencies or special requests." },
+                    { "name": "applyDiscount", "description": "Applies a promotional discount code to the order.", "parameters": { "type": "OBJECT", "properties": { "promo_code": { "type": "STRING", "description": "The promotional code to apply." } }, "required": ["promo_code"] } },
+                    { "name": "spinRoulette", "description": "Initiates the Order Roulette mini-game. The user must be ready to play." },
+                    { "name": "generateImage", "description": "Generates a visual representation of a dish based on a user's description. Use this for creative requests.", "parameters": { "type": "OBJECT", "properties": { "description": { "type": "STRING", "description": "A detailed description of the image to generate." } }, "required": ["description"] } }
+                ]}],
+            };
+            const requestOptions = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
+            try {
+                const response = await fetch(GEMINI_API_URL, requestOptions);
+                const result = await response.json();
+                const call = result.candidates[0].content.parts[0].functionCall;
+                if (call) {
+                    await handleFunctionCall(call);
+                } else {
+                    const text = result.candidates[0].content.parts[0].text;
+                    addMessage('leo', text);
+                    appState.session.conversationHistory.push({ role: 'model', parts: [{ text }] });
+                    speak(text);
+                }
+            } catch (error) {
+                console.error('Gemini API Error:', error);
+                addMessage('leo', "Apologies, I'm having trouble with my connection right now. Please try again in a moment.");
+            } finally {
+                setTyping(false);
+                allElements['text-input'].disabled = false;
+                allElements['text-input'].focus();
+            }
+        }
+
+        async function handleFunctionCall(call) {
+            const funcName = call.name;
+            const args = call.args;
+            let result;
+            if (funcName === 'addToOrder') { result = await handleAddToOrder(args.item_key, args.quantity); }
+            else if (funcName === 'getMenuItems') { result = handleGetMenuItems(args.category, args.dietary); }
+            else if (funcName === 'viewOrder') { result = handleViewOrder(); }
+            else if (funcName === 'callWaiter') { result = handleCallWaiter(); }
+            else if (funcName === 'applyDiscount') { result = handleApplyDiscount(args.promo_code); }
+            else if (funcName === 'spinRoulette') { result = handleSpinRoulette(); }
+            else if (funcName === 'generateImage') { await handleGenerateImage(args.description); return; }
+            else { result = `Function "${funcName}" is not supported.` }
+            appState.session.conversationHistory.push({ role: 'model', parts: [{ functionResponse: { name: funcName, response: result } }] });
+            callGemini();
+        }
+
+        function handleAddToOrder(itemKey, quantity) {
+            const item = appState.restaurant.menu[itemKey];
+            if (!item) { return { status: "error", message: `Sorry, I can't find "${itemKey}" on the menu.` }; }
+            if (appState.session.currentOrder[itemKey]) {
+                appState.session.currentOrder[itemKey].quantity += quantity;
+            } else {
+                appState.session.currentOrder[itemKey] = { ...item, quantity };
+            }
+            updateOrderSidebar();
+            return { status: "success", message: `${quantity} x ${item.name} added to your order.` };
+        }
+
+        function handleGetMenuItems(category, dietary) {
+            let items = Object.values(appState.restaurant.menu);
+            if (category) { items = items.filter(item => item.category.toLowerCase().includes(category.toLowerCase())); }
+            if (dietary) { items = items.filter(item => item.dietary_tags.includes(dietary.toLowerCase())); }
+            const result = items.map(item => `${item.name} (${item.price} INR) - ${item.story}`).join('\n');
+            return { items: result || "No items found for your criteria." };
+        }
+
+        function handleViewOrder() {
+            const items = Object.values(appState.session.currentOrder).map(item => `${item.quantity} x ${item.name} (${(item.quantity * item.price).toFixed(2)} INR)`).join('\n');
+            const total = calculateTotal().total;
+            if (items.length === 0) {
+                return { status: "empty", message: "Your order is currently empty." };
+            }
+            return { status: "success", order_summary: items, total: `Total is ${total.toFixed(2)} INR.` };
+        }
+
+        function handleCallWaiter() {
+            addMessage('leo', "The waiter has been notified and will be with you shortly. Please be patient.");
+            return { status: "success", message: "Waiter has been notified." };
+        }
+        
+        function handleApplyDiscount(promoCode) {
+            const promo = appState.restaurant.promotions.find(p => p.promo_code.toLowerCase() === promoCode.toLowerCase());
+            if (promo) {
+                appState.session.appliedDiscount = promo;
+                updateOrderSidebar();
+                allElements['discount-message'].textContent = `Discount '${promo.title}' applied!`;
+                allElements['discount-message'].className = 'text-sm mt-1 h-4 text-green-400';
+                return { status: "success", message: `Discount code '${promoCode}' applied successfully!` };
+            } else {
+                allElements['discount-message'].textContent = "Invalid discount code.";
+                allElements['discount-message'].className = 'text-sm mt-1 h-4 text-red-400';
+                return { status: "error", message: `Invalid discount code '${promoCode}'.` };
+            }
+        }
+
+        function handleSpinRoulette() {
+            const menuItems = Object.values(appState.restaurant.menu);
+            const randomItem = menuItems[Math.floor(Math.random() * menuItems.length)];
+            const discount = Math.floor(Math.random() * 20) + 5; // 5-25% discount
+            showModal('roulette-modal', `
+                <div class="modal-content bg-gray-800 p-8 rounded-xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-lg">
+                    <h3 class="text-3xl font-bold text-center text-white mb-6">Spin to Win!</h3>
+                    <div id="roulette-wheel" class="w-full h-64 border-4 border-gray-700 rounded-lg flex items-center justify-center text-center text-white text-xl font-bold p-4">Spinning...</div>
+                    <div class="mt-8 flex justify-center gap-4">
+                        <button data-action="close-modal" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg">Maybe Later</button>
+                    </div>
+                </div>
+            `);
+            setTimeout(() => {
+                document.getElementById('roulette-wheel').innerHTML = `You won a **${discount}% discount** on the **${randomItem.name}**!`;
+                const prize = { item_key: randomItem.item_key, discount_percentage: discount };
+                document.querySelector('.modal-content').innerHTML += `<button data-action="claim-prize" class="bg-primary hover:bg-primary-dark text-white font-bold py-2 px-4 rounded-lg mt-4 w-full">Claim My Prize!</button>`;
+                document.querySelector('[data-action="claim-prize"]').addEventListener('click', () => {
+                    appState.session.appliedDiscount = { title: `Roulette: ${randomItem.name}`, discount_percentage: discount, item_key: randomItem.item_key };
+                    updateOrderSidebar();
+                    hideModal();
+                    addMessage('leo', `Excellent! The ${randomItem.name} is a fantastic choice. The ${discount}% discount has been applied to it.`);
+                });
+            }, 3000);
+            return { status: "success", message: "Roulette game initiated." };
+        }
+
+        async function handleGenerateImage(description) {
+            setLoading(true);
+            addMessage('user', `Generate image of: ${description}`);
+            try {
+                const payload = { instances: { prompt: description }, parameters: { "sampleCount": 1 } };
+                const apiUrl = IMAGEN_API_URL + 'YOUR_API_KEY'; // API key is not required here, it's provided by the canvas
+                const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                const result = await response.json();
+                const imageData = result.predictions?.[0]?.bytesBase64Encoded;
+                if (imageData) {
+                    const imageUrl = `data:image/png;base64,${imageData}`;
+                    addMessage('leo', "Here is a unique image of your request:");
+                    addMessage('image', imageUrl);
+                } else {
+                    addMessage('leo', "I'm sorry, I was unable to generate an image for that request.");
+                }
+            } catch (error) {
+                console.error("Image generation failed:", error);
+                addMessage('leo', "An error occurred while generating the image. Please try again later.");
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        function addMessage(role, content) {
+            const chatContainer = allElements['chat-container'];
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'flex items-end gap-2 max-w-full';
+            if (role === 'user') {
+                messageDiv.classList.add('justify-end');
+                messageDiv.innerHTML = `<div class="bg-primary text-white rounded-2xl rounded-tr-none py-2 px-4 shadow-lg break-words max-w-lg">${content}</div>`;
+            } else if (role === 'leo') {
+                messageDiv.innerHTML = `<img src="${appState.restaurant.brandSettings.character_image_url}" class="w-10 h-10 rounded-full object-cover shadow-md"><div class="bg-gray-700 text-white rounded-2xl rounded-tl-none py-2 px-4 shadow-lg break-words max-w-lg">${content}</div>`;
+            } else if (role === 'image') {
+                messageDiv.classList.add('justify-center', 'py-4');
+                messageDiv.innerHTML = `<img src="${content}" alt="Generated Image" class="rounded-xl shadow-lg w-full max-w-md h-auto object-cover">`;
+            }
+            chatContainer.appendChild(messageDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        function setTyping(isTyping) {
+            if (isTyping) {
+                allElements['typing-indicator'].classList.remove('hidden');
+                allElements['typing-indicator'].classList.add('flex');
+            } else {
+                allElements['typing-indicator'].classList.add('hidden');
+                allElements['typing-indicator'].classList.remove('flex');
+            }
+        }
+        
+        function setLoading(isLoading) {
+            const loadingHtml = `<div id="loading-indicator" class="loading-overlay fixed inset-0 flex items-center justify-center bg-gray-900 bg-opacity-75 z-[9999] text-white">
+                <div class="flex flex-col items-center">
+                    <svg class="animate-spin h-12 w-12 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                    <p class="mt-4 text-sm">Generating your image...</p>
+                </div>
+            </div>`;
+            if (isLoading) {
+                const loadingEl = document.createElement('div');
+                loadingEl.innerHTML = loadingHtml;
+                document.body.appendChild(loadingEl.firstChild);
+            } else {
+                const el = document.getElementById('loading-indicator');
+                if (el) el.remove();
+            }
+        }
+        
+        function calculateTotal() {
+            let subtotal = Object.values(appState.session.currentOrder).reduce((sum, item) => sum + (item.price * item.quantity), 0);
+            let discountAmount = 0;
+            if (appState.session.appliedDiscount) {
+                if (appState.session.appliedDiscount.item_key) {
+                    const item = appState.session.currentOrder[appState.session.appliedDiscount.item_key];
+                    if (item) { discountAmount = (item.price * item.quantity) * (appState.session.appliedDiscount.discount_percentage / 100); }
+                } else {
+                    discountAmount = subtotal * (appState.session.appliedDiscount.discount_percentage / 100);
+                }
+            }
+            const total = subtotal - discountAmount;
+            return { subtotal, discountAmount, total };
+        }
+        
+        function updateOrderSidebar() {
+            const { subtotal, discountAmount, total } = calculateTotal();
+            const orderItemsContainer = allElements['order-items'];
+            const checkoutButton = allElements['checkout-button'];
+            const splitBillButton = allElements['split-bill-button'];
+            const orderCountBadge = allElements['order-count-badge'];
+            
+            orderItemsContainer.innerHTML = '';
+            
+            const totalItems = Object.values(appState.session.currentOrder).reduce((sum, item) => sum + item.quantity, 0);
+            if (totalItems > 0) {
+                allElements['empty-order-message'].classList.add('hidden');
+                orderCountBadge.classList.remove('hidden');
+                orderCountBadge.textContent = totalItems;
+            } else {
+                allElements['empty-order-message'].classList.remove('hidden');
+                orderCountBadge.classList.add('hidden');
+            }
+            
+            for (const itemKey in appState.session.currentOrder) {
+                const item = appState.session.currentOrder[itemKey];
+                const itemHtml = `<div class="bg-gray-700 p-3 rounded-lg flex items-center mb-2"><div class="flex-1"><h4 class="text-white font-semibold">${item.name}</h4><p class="text-sm text-gray-400">₹${item.price.toFixed(2)} x ${item.quantity}</p></div><div class="flex gap-2"><button data-action="remove-item" data-item="${itemKey}" class="text-red-400 hover:text-red-500 font-bold">&times;</button></div></div>`;
+                orderItemsContainer.innerHTML += itemHtml;
+            }
+            
+            allElements['order-subtotal'].textContent = `₹${subtotal.toFixed(2)}`;
+            allElements['discount-display'].classList.toggle('hidden', discountAmount === 0);
+            allElements['discount-amount'].textContent = `-₹${discountAmount.toFixed(2)}`;
+            allElements['order-total'].textContent = `₹${total.toFixed(2)}`;
+            checkoutButton.disabled = totalItems === 0;
+            splitBillButton.disabled = totalItems === 0;
+        }
+
+        function updateOrderStatusTimeline() {
+            const statusTimeline = allElements['order-status-timeline'];
+            const statusContainer = allElements['order-status-container'];
+            const orderStatuses = ['browsing', 'placed', 'preparing', 'served', 'paid'];
+            if (appState.session.orderStatus === 'browsing') {
+                statusContainer.classList.add('hidden');
+                return;
+            }
+            statusContainer.classList.remove('hidden');
+            statusTimeline.innerHTML = '';
+            orderStatuses.forEach(status => {
+                const isCompleted = orderStatuses.indexOf(appState.session.orderStatus) >= orderStatuses.indexOf(status);
+                const li = document.createElement('li');
+                li.className = `flex flex-col ${isCompleted ? 'completed' : ''}`;
+                li.innerHTML = `<h4 class="font-semibold text-white">${status.charAt(0).toUpperCase() + status.slice(1)}</h4><p class="text-xs text-gray-400">${isCompleted ? 'Completed' : 'Pending'}</p>`;
+                statusTimeline.appendChild(li);
+            });
+        }
+        
+        function updatePromosBadge() {
+            const badge = allElements['promos-badge'];
+            const promoCount = appState.restaurant.promotions.length;
+            if (promoCount > 0) {
+                badge.textContent = promoCount;
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+        }
+        
+        async function updateLoyaltyPoints(pointsToAdd) {
+            appState.user.loyaltyPoints += pointsToAdd;
+            const userDocRef = doc(appState.db, `artifacts/${appId}/users/${appState.user.id}/profile/data`);
+            await updateDoc(userDocRef, { loyaltyPoints: appState.user.loyaltyPoints });
+        }
+        
+        async function updateAchievements(achievement) {
+            if (!appState.user.achievements.includes(achievement)) {
+                appState.user.achievements.push(achievement);
+                const userDocRef = doc(appState.db, `artifacts/${appId}/users/${appState.user.id}/profile/data`);
+                await updateDoc(userDocRef, { achievements: appState.user.achievements });
+            }
+        }
+
+        function openMenuModal() {
+            const menuContent = Object.values(appState.restaurant.menu).map(item => `
+                <div class="bg-gray-700 p-4 rounded-xl shadow-lg flex flex-col sm:flex-row gap-4 mb-4">
+                    <div class="flex-1">
+                        <h4 class="text-white font-bold text-lg">${item.name}</h4>
+                        <p class="text-gray-400 text-sm italic">${item.story}</p>
+                        <p class="text-primary font-bold text-xl mt-2">₹${item.price.toFixed(2)}</p>
+                        ${item.is_bestseller ? '<span class="bg-primary text-xs px-2 py-0.5 rounded-full text-white mt-1 inline-block">Bestseller</span>' : ''}
+                        <div class="flex gap-2 mt-2">
+                            ${item.dietary_tags.map(tag => `<span class="bg-gray-600 text-xs px-2 py-0.5 rounded-full text-gray-300">${tag.toUpperCase()}</span>`).join('')}
+                        </div>
+                    </div>
+                    <div class="flex flex-col items-center justify-center gap-2">
+                        <button data-action="add-to-order-btn" data-item="${item.item_key}" class="bg-primary hover:bg-primary-dark text-white font-bold py-2 px-4 rounded-full transition-all-fast">Add to Order</button>
+                        <button data-action="view-3d" data-item="${item.item_key}" class="text-sm text-gray-400 hover:text-white">View in 3D</button>
+                    </div>
+                </div>
+            `).join('');
+            showModal('menu-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-2xl h-full md:h-5/6 flex flex-col">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">Full Menu</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <div class="flex-1 overflow-y-auto custom-scrollbar">
+                        ${menuContent}
+                    </div>
+                </div>
+            `);
+        }
+
+        function openPromosModal() {
+            const promosContent = appState.restaurant.promotions.map(promo => `
+                <div class="bg-gray-700 p-4 rounded-xl shadow-lg mb-4">
+                    <h4 class="text-white font-bold text-lg">${promo.title}</h4>
+                    <p class="text-gray-400 text-sm mt-1">${promo.description}</p>
+                    <p class="text-primary font-bold text-sm mt-2">Code: <span class="text-white">${promo.promo_code}</span></p>
+                </div>
+            `).join('');
+            showModal('promos-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-xl">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">Special Offers</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <div class="flex-1 overflow-y-auto custom-scrollbar">
+                        ${promosContent || '<p class="text-gray-400">No special offers available at the moment. Check back soon!</p>'}
+                    </div>
+                    <button data-action="spin-roulette" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-lg mt-4">Spin to Win!</button>
+                </div>
+            `);
+        }
+        
+        function openLoyaltyModal() {
+            const achievements = [
+                { id: 'first_order', name: 'First Order', desc: 'Place your first order.', points: 100 },
+                { id: 'adventurous_eater', name: 'Adventurous Eater', desc: 'Order a best-selling item.', points: 200 },
+                { id: 'foodie_pro', name: 'Foodie Pro', desc: 'Spend over ₹1000 in one visit.', points: 500 },
+                { id: 'social_butterfly', name: 'Social Butterfly', desc: 'Check in on social media.', points: 150 },
+            ];
+            const achievementsHtml = achievements.map(a => {
+                const unlocked = appState.user.achievements.includes(a.id);
+                return `
+                    <div class="bg-gray-700 p-4 rounded-xl shadow-lg flex justify-between items-center mb-2">
+                        <div>
+                            <h4 class="text-white font-bold">${a.name}</h4>
+                            <p class="text-sm text-gray-400">${a.desc}</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-primary font-bold">${a.points} pts</span>
+                            <span class="achievement-badge ${unlocked ? 'unlocked' : ''}">${unlocked ? 'Unlocked' : 'Locked'}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            const totalPoints = appState.user.loyaltyPoints;
+            const nextTierPoints = 2000;
+            const progress = Math.min((totalPoints / nextTierPoints) * 100, 100);
+            
+            showModal('loyalty-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-xl">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">Loyalty & Achievements</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <div class="flex-1 custom-scrollbar overflow-y-auto">
+                        <div class="bg-gray-800 p-4 rounded-lg mb-4">
+                            <h4 class="text-lg font-bold text-white">Your Points: <span class="text-primary">${totalPoints}</span></h4>
+                            <p class="text-sm text-gray-400 mt-1">Next Tier at ${nextTierPoints} points!</p>
+                            <div class="w-full bg-gray-700 rounded-full h-2.5 mt-2">
+                                <div class="bg-primary h-2.5 rounded-full" style="width: ${progress}%"></div>
+                            </div>
+                        </div>
+                        <h4 class="text-lg font-bold text-white mb-2">Achievements</h4>
+                        ${achievementsHtml}
+                    </div>
+                </div>
+            `);
+        }
+
+        function openReviewModal() {
+            showModal('review-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-md">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">Leave a Review</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <form id="review-form">
+                        <div class="mb-4">
+                            <label for="review-text" class="block text-gray-400 mb-2">Your Feedback</label>
+                            <textarea id="review-text" rows="4" class="w-full bg-gray-700 rounded-lg p-3 text-white focus:outline-none focus:ring-2 ring-primary"></textarea>
+                        </div>
+                        <div class="mb-4">
+                            <label for="review-rating" class="block text-gray-400 mb-2">Rating</label>
+                            <select id="review-rating" class="w-full bg-gray-700 rounded-lg p-3 text-white focus:outline-none focus:ring-2 ring-primary">
+                                <option value="5">5 - Excellent</option>
+                                <option value="4">4 - Good</option>
+                                <option value="3">3 - Average</option>
+                                <option value="2">2 - Fair</option>
+                                <option value="1">1 - Poor</option>
+                            </select>
+                        </div>
+                        <div class="flex justify-end gap-4">
+                            <button type="button" data-action="close-modal" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg">Cancel</button>
+                            <button type="submit" class="bg-primary hover:bg-primary-dark text-white font-bold py-2 px-4 rounded-lg">Submit</button>
+                        </div>
+                    </form>
+                </div>
+            `);
+            document.getElementById('review-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const reviewText = document.getElementById('review-text').value;
+                const rating = document.getElementById('review-rating').value;
+                if (!reviewText) return;
+                try {
+                    await addDoc(collection(appState.db, `artifacts/${appId}/public/data/reviews`), { userId: appState.user.id, reviewText, rating, timestamp: serverTimestamp() });
+                    addMessage('leo', 'Thank you for your feedback! It helps us improve your experience.');
+                    hideModal();
+                } catch (error) {
+                    console.error("Error submitting review:", error);
+                    addMessage('leo', 'Sorry, there was an issue submitting your review. Please try again.');
+                }
+            });
+        }
+        
+        function openAmbianceModal() {
+            showModal('ambiance-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-md">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">Ambiance Control</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <div class="flex flex-col gap-4">
+                        <div>
+                            <h4 class="text-lg font-bold text-white mb-2">Soundscapes</h4>
+                            <div class="flex flex-wrap gap-2">
+                                <button data-action="play-ambiance" data-sound="rain" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-full">Rain</button>
+                                <button data-action="play-ambiance" data-sound="cafe" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-full">Cafe</button>
+                                <button data-action="play-ambiance" data-sound="jazz" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-full">Jazz</button>
+                                <button data-action="stop-ambiance" class="bg-red-600 hover:bg-red-500 text-white font-bold py-2 px-4 rounded-full">Stop</button>
+                            </div>
+                        </div>
+                        <div>
+                            <h4 class="text-lg font-bold text-white mb-2">Music Volume</h4>
+                            <input type="range" id="volume-slider" min="0" max="1" step="0.1" value="0.5" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                        </div>
+                        <div>
+                            <h4 class="text-lg font-bold text-white mb-2">Lighting</h4>
+                            <div class="flex flex-wrap gap-2">
+                                <button data-action="change-light" data-light="bright" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-full">Bright</button>
+                                <button data-action="change-light" data-light="dim" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-full">Dim</button>
+                                <button data-action="change-light" data-light="warm" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-full">Warm</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `);
+            const sounds = {
+                rain: new Tone.NoiseSynth().toDestination(),
+                cafe: new Tone.Player("https://s3.amazonaws.com/yol.io/cafe_ambience.mp3").toDestination(),
+                jazz: new Tone.Player("https://s3.amazonaws.com/yol.io/jazz_bg.mp3").toDestination()
+            };
+            let currentSound = null;
+            document.querySelectorAll('[data-action="play-ambiance"]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const sound = e.target.dataset.sound;
+                    if (currentSound) { currentSound.stop(); }
+                    if (sounds[sound] instanceof Tone.NoiseSynth) { sounds[sound].triggerAttackRelease("8n", Tone.now()); } else { sounds[sound].start(); }
+                    currentSound = sounds[sound];
+                });
+            });
+            document.querySelector('[data-action="stop-ambiance"]').addEventListener('click', () => { if (currentSound) { currentSound.stop(); currentSound = null; } });
+            document.getElementById('volume-slider').addEventListener('input', (e) => { Tone.getDestination().volume.value = Tone.gainToDb(e.target.value); });
+            document.querySelectorAll('[data-action="change-light"]').forEach(btn => {
+                 btn.addEventListener('click', (e) => {
+                    const light = e.target.dataset.light;
+                    // Simulate lighting change
+                    document.body.style.transition = 'background-color 1s';
+                    if (light === 'bright') { document.body.style.backgroundColor = '#2D3748'; }
+                    else if (light === 'dim') { document.body.style.backgroundColor = '#111827'; }
+                    else if (light === 'warm') { document.body.style.backgroundColor = '#332727'; }
+                 });
+            });
+        }
+
+        function openChefCamModal() {
+            showModal('chef-cam-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-4xl h-full md:h-5/6 flex flex-col">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">Chef Cam Live Feed</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <div id="chef-cam-container" class="flex-1 rounded-lg relative overflow-hidden">
+                        <canvas id="chef-cam-canvas" class="w-full h-full"></canvas>
+                        <svg class="d3-overlay w-full h-full"></svg>
+                    </div>
+                    <p class="text-center text-sm text-gray-400 mt-2">Simulated live feed with real-time order tracking.</p>
+                </div>
+            `);
+            setupChefCam();
+        }
+
+        function setupChefCam() {
+            const canvas = document.getElementById('chef-cam-canvas');
+            const svg = d3.select('.d3-overlay');
+            const ctx = canvas.getContext('2d');
+            const orders = [{ name: 'Order 1', status: 'preparing' }, { name: 'Order 2', status: 'plated' }];
+
+            function draw() {
+                ctx.fillStyle = '#1a1a1a';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = '#f3f4f6';
+                ctx.font = '24px Inter';
+                ctx.textAlign = 'center';
+                ctx.fillText('Simulated Chef Cam', canvas.width / 2, canvas.height / 2);
+            }
+            draw();
+
+            const rects = svg.selectAll("rect").data(orders);
+            rects.enter().append("rect").merge(rects)
+                .attr("x", (d, i) => 50 + i * 150)
+                .attr("y", 50)
+                .attr("width", 100)
+                .attr("height", 30)
+                .attr("rx", 5)
+                .attr("ry", 5)
+                .attr("fill", d => d.status === 'preparing' ? '#F59E0B' : '#10B981');
+            const texts = svg.selectAll("text").data(orders);
+            texts.enter().append("text").merge(texts)
+                .attr("x", (d, i) => 100 + i * 150)
+                .attr("y", 70)
+                .attr("text-anchor", "middle")
+                .attr("fill", "white")
+                .style("font-size", "12px")
+                .text(d => `${d.name}: ${d.status.toUpperCase()}`);
+        }
+        
+        function open3DMenuModal(itemKey) {
+            const item = appState.restaurant.menu[itemKey];
+            if (!item) {
+                showModal('error-modal', `<div class="modal-content bg-gray-800 p-8 rounded-xl shadow-lg"><p class="text-gray-400">Sorry, no 3D model available for this item.</p></div>`);
+                return;
+            }
+            showModal('3d-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-2xl h-full md:h-5/6 flex flex-col">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">${item.name} in 3D</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <div id="3d-container" class="flex-1 w-full relative"></div>
+                    <p class="text-center text-sm text-gray-400 mt-2">Click and drag to rotate. Scroll to zoom.</p>
+                </div>
+            `);
+            setup3DScene(item);
+        }
+
+        function setup3DScene(item) {
+            const container = document.getElementById('3d-container');
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
+            const renderer = new THREE.WebGLRenderer({ antialiasing: true, alpha: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setClearColor(0x000000, 0);
+            container.appendChild(renderer.domElement);
+
+            const light = new THREE.DirectionalLight(0xffffff, 1);
+            light.position.set(5, 5, 5);
+            scene.add(light);
+            scene.add(new THREE.AmbientLight(0x404040, 2));
+
+            // Create a simple geometry based on the item category
+            let geometry;
+            let material;
+            if (item.category === 'Main Course') {
+                geometry = new THREE.CylinderGeometry(1, 1, 0.5, 32);
+                material = new THREE.MeshStandardMaterial({ color: 0x8B4513, flatShading: true });
+            } else if (item.category === 'Appetizers') {
+                geometry = new THREE.TorusGeometry(1, 0.4, 16, 100);
+                material = new THREE.MeshStandardMaterial({ color: 0x6B8E23, flatShading: true });
+            } else if (item.category === 'Desserts') {
+                geometry = new THREE.ConeGeometry(1, 2, 32);
+                material = new THREE.MeshStandardMaterial({ color: 0xFFB6C1, flatShading: true });
+            } else {
+                geometry = new THREE.BoxGeometry(1, 1, 1);
+                material = new THREE.MeshStandardMaterial({ color: 0xCCCCCC, flatShading: true });
+            }
+            
+            const mesh = new THREE.Mesh(geometry, material);
+            scene.add(mesh);
+            camera.position.z = 3;
+
+            // Simple drag controls
+            let isDragging = false;
+            let previousMousePosition = { x: 0, y: 0 };
+            
+            container.addEventListener('mousedown', (e) => { isDragging = true; previousMousePosition = { x: e.clientX, y: e.clientY }; });
+            container.addEventListener('mouseup', () => { isDragging = false; });
+            container.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                const deltaX = e.clientX - previousMousePosition.x;
+                const deltaY = e.clientY - previousMousePosition.y;
+                mesh.rotation.y += deltaX * 0.01;
+                mesh.rotation.x += deltaY * 0.01;
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+            container.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                camera.position.z += e.deltaY * 0.01;
+            });
+            
+            function animate() {
+                requestAnimationFrame(animate);
+                renderer.render(scene, camera);
+            }
+            animate();
+            
+            window.addEventListener('resize', () => {
+                camera.aspect = container.clientWidth / container.clientHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(container.clientWidth, container.clientHeight);
+            });
+        }
+        
+        function openSplitBillModal() {
+            showModal('split-bill-modal', `
+                <div class="modal-content bg-gray-900 p-8 rounded-2xl shadow-lg transform scale-95 opacity-0 transition-all-fast w-full max-w-xl h-full md:h-5/6 flex flex-col">
+                    <header class="flex justify-between items-center mb-4"><h3 class="font-bold text-2xl text-white">Split the Bill</h3><button data-action="close-modal" class="text-gray-400 hover:text-white text-2xl">&times;</button></header>
+                    <div id="split-bill-content" class="flex-1 overflow-y-auto custom-scrollbar">
+                        <p class="text-gray-400 mb-4">Select the items you would like to pay for. Your personal total will update automatically.</p>
+                        <ul id="split-item-list" class="space-y-4"></ul>
+                    </div>
+                    <div class="p-4 border-t border-gray-700 space-y-3">
+                        <div class="flex justify-between font-semibold text-white"><span>Your Total:</span><span id="split-personal-total">₹0.00</span></div>
+                        <button data-action="pay-now" class="w-full bg-green-600 hover:bg-green-500 text-white font-bold py-3 rounded-lg disabled:bg-gray-500 disabled:cursor-not-allowed">Pay for My Items</button>
+                    </div>
+                </div>
+            `);
+            const itemList = document.getElementById('split-item-list');
+            const personalTotalEl = document.getElementById('split-personal-total');
+            let personalTotal = 0;
+            
+            const updatePersonalTotal = () => {
+                personalTotalEl.textContent = `₹${personalTotal.toFixed(2)}`;
+            };
+            
+            for (const itemKey in appState.session.currentOrder) {
+                const item = appState.session.currentOrder[itemKey];
+                const itemEl = document.createElement('li');
+                itemEl.className = 'flex items-center justify-between bg-gray-700 p-3 rounded-lg';
+                itemEl.innerHTML = `
+                    <div class="flex-1">
+                        <h4 class="text-white font-semibold">${item.name}</h4>
+                        <p class="text-sm text-gray-400">₹${item.price.toFixed(2)} x ${item.quantity}</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" value="${item.price * item.quantity}" class="sr-only peer" data-item="${itemKey}">
+                        <div class="w-11 h-6 bg-gray-600 peer-focus:outline-none peer-focus:ring-2 ring-primary rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                    </label>
+                `;
+                itemList.appendChild(itemEl);
+            }
+            
+            itemList.addEventListener('change', (e) => {
+                if (e.target.type === 'checkbox') {
+                    const value = parseFloat(e.target.value);
+                    if (e.target.checked) {
+                        personalTotal += value;
+                    } else {
+                        personalTotal -= value;
+                    }
+                    updatePersonalTotal();
+                }
+            });
+            updatePersonalTotal();
+        }
+
+        function handleCheckout() {
+             showConfirmationModal("Are you sure you want to confirm your order?", async () => {
+                 try {
+                    const { total } = calculateTotal();
+                    const orderPayload = {
+                        userId: appState.user.id,
+                        items: appState.session.currentOrder,
+                        subtotal: calculateTotal().subtotal,
+                        discount: calculateTotal().discountAmount,
+                        total,
+                        status: 'placed',
+                        createdAt: serverTimestamp(),
+                        lastUpdated: serverTimestamp()
+                    };
+                    const docRef = await addDoc(collection(appState.db, `artifacts/${appId}/public/data/orders`), orderPayload);
+                    appState.session.orderDocId = docRef.id;
+                    appState.session.orderStatus = 'placed';
+                    await updateLoyaltyPoints(total); // Add loyalty points based on total spent
+                    await updateAchievements('first_order');
+                    addMessage('leo', 'Your order has been confirmed! We have received your request and the kitchen is on it. We will notify you when it\'s ready!');
+                    appState.session.currentOrder = {};
+                    appState.session.appliedDiscount = null;
+                    updateOrderSidebar();
+                    updateOrderStatusTimeline();
+                } catch (error) {
+                    console.error("Error during checkout:", error);
+                    addMessage('leo', 'Sorry, there was an issue processing your order. Please try again.');
+                }
+            });
+        }
+        
+        function handleResetSession() {
+            showConfirmationModal("Are you sure you want to start a new session? This will remove your current order and all past data.", async () => {
+                await appState.auth.signOut();
+                window.location.reload();
+            });
+        }
+        
+        // --- EVENT LISTENERS ---
+        function addEventListeners() {
+            document.addEventListener('click', (e) => {
+                const action = e.target.closest('[data-action]')?.dataset.action;
+                const itemKey = e.target.closest('[data-item]')?.dataset.item;
+                if (!action) return;
+                if (action === 'start-experience') { startExperience(); }
+                if (action === 'toggle-order-sidebar') { allElements['order-sidebar'].classList.toggle('translate-x-full'); appState.ui.isSidebarOpen = !appState.ui.isSidebarOpen; }
+                if (action === 'close-order-sidebar') { allElements['order-sidebar'].classList.add('translate-x-full'); appState.ui.isSidebarOpen = false; }
+                if (action === 'open-menu') { openMenuModal(); }
+                if (action === 'open-promos') { openPromosModal(); }
+                if (action === 'open-loyalty') { openLoyaltyModal(); }
+                if (action === 'open-review') { openReviewModal(); }
+                if (action === 'open-ambiance') { openAmbianceModal(); }
+                if (action === 'close-modal') { hideModal(); }
+                if (action === 'reset-session') { handleResetSession(); }
+                if (action === 'checkout') { handleCheckout(); }
+                if (action === 'split-bill') { openSplitBillModal(); }
+                if (action === 'view-3d') { open3DMenuModal(itemKey); }
+                if (action === 'call-waiter') { handleCallWaiter(); }
+                if (action === 'add-to-order-btn') { handleAddToOrder(itemKey, 1); hideModal(); }
+                if (action === 'remove-item') { delete appState.session.currentOrder[itemKey]; updateOrderSidebar(); }
+                if (action === 'apply-discount') { const code = allElements['discount-code-input'].value; handleApplyDiscount(code); }
+                if (action === 'spin-roulette') { handleSpinRoulette(); }
+                if (action === 'toggle-mic') { if (window.recognition) { window.recognition.start(); } }
+            });
+
+            allElements['input-form'].addEventListener('submit', (e) => {
+                e.preventDefault();
+                const promptText = allElements['text-input'].value.trim();
+                if (promptText) {
+                    addMessage('user', promptText);
+                    callGemini(promptText);
+                    allElements['text-input'].value = '';
+                }
+            });
+        }
+    </script>
+</body>
+</html>
